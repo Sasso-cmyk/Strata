@@ -5,6 +5,7 @@
 #include "strata/core/mtp_geometry_error.hpp"
 #include "strata/core/mtp_head_rule.hpp"
 #include "strata/core/mtp_indirect_contract.hpp"
+#include "strata/core/rdna23_opt.hpp"
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/per_device_flag.hpp"
 #include "strata/kernels/qsa_prompt_attn.hpp"
@@ -140,11 +141,11 @@ bool mtp_q8_sm60() {
     return on;
 }
 bool mtp_2tier_vocab_env() {
-    static const bool on = [] {
+    static const int env = [] {
         const char* v = std::getenv("STRATA_MTP_2TIER_VOCAB");
-        return v != nullptr && v[0] != '\0' && std::strcmp(v, "0") != 0;
+        return (v != nullptr && v[0] != '\0') ? (std::strcmp(v, "0") != 0 ? 1 : 0) : -1;
     }();
-    return on;
+    return env >= 0 ? (env != 0) : strata::core::gfx1030_ttft_fork_active();
 }
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL) && defined(CUDART_VERSION)
 bool mtp_dual_stream_env() {

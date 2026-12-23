@@ -27,6 +27,7 @@ enum class Rdna23Card : uint8_t {
     Rx6700 = 3,
     Rx6750Xt = 4,
     Rx7900Gre = 5,  // #10593: Navi 31 XL (gfx1100, 80 CUs / mp=40, 16 GB, PCI 0x744C)
+    Rx6800Xt = 6,   // Fork-local RX 6800/6900 XT (gfx1030) tag
 };
 
 struct Rdna23Props {
@@ -153,6 +154,16 @@ inline Rdna23Card rdna23_match_props(const Rdna23Props& p) noexcept {
         if (name_ok || (rdna23_generic_name(p.name) && p.pci_device_id == 0x73bfu)) return Rdna23Card::Rx6700Xt;
     }
 
+    if (arch_eq(p.gcnArchName, "gfx1030") &&
+        p.multiProcessorCount >= 30 && p.multiProcessorCount <= 80 &&
+        p.totalGlobalMem >= (14ull << 30) && p.totalGlobalMem <= (18ull << 30)) {
+        const bool name_ok = p.name != nullptr &&
+                             (std::strstr(p.name, "6800") != nullptr ||
+                              std::strstr(p.name, "6900") != nullptr ||
+                              std::strstr(p.name, "6950") != nullptr);
+        if (name_ok || (rdna23_generic_name(p.name) && p.pci_device_id == 0x73bfu)) return Rdna23Card::Rx6800Xt;
+    }
+
     return Rdna23Card::None;
 }
 
@@ -163,6 +174,7 @@ inline const char* rdna23_card_name(Rdna23Card c) noexcept {
         case Rdna23Card::Rx6700Xt: return "AMD Radeon RX 6700 XT (gfx1031)";
         case Rdna23Card::Rx6700: return "AMD Radeon RX 6700 (gfx1031)";
         case Rdna23Card::Rx6750Xt: return "AMD Radeon RX 6750 XT (gfx1031)";
+        case Rdna23Card::Rx6800Xt: return "AMD Radeon RX 6800 XT (gfx1030)";
         default: return "unsupported";
     }
 }
@@ -273,6 +285,55 @@ inline bool rdna23_active_for(int dev) noexcept {
 inline bool rdna23_active() noexcept { return rdna23_active_card() != Rdna23Card::None; }
 inline bool rdna23_rx7900xt() noexcept { return rdna23_is_navi31(rdna23_active_card()); }
 inline bool rdna23_rx6700xt() noexcept { return rdna23_is_navi22(rdna23_active_card()); }
+inline bool rdna23_rx6800xt() noexcept { return rdna23_active_card() == Rdna23Card::Rx6800Xt; }
+
+// Fork-local RX 6800 XT (gfx1030) TTFT optimization switch: ON by default on discrete wave32 gfx1030
+// unless STRATA_TTFT_FORK=0 is explicitly set in the environment.
+inline bool gfx1030_ttft_fork_enabled() noexcept {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_TTFT_FORK");
+        return v == nullptr || v[0] == '\0' || v[0] != '0';
+    }();
+    return on;
+}
+
+inline bool gfx1030_ttft_fork_for(int dev) noexcept {
+    if (!gfx1030_ttft_fork_enabled()) return false;
+    constexpr int kMaxDevs = 64;
+    static std::atomic<int> state[kMaxDevs] = {};   // 0=unknown, 1=yes, -1=no
+    if (dev < 0 || dev >= kMaxDevs) return false;
+    int s = state[dev].load(std::memory_order_acquire);
+    if (s != 0) return s == 1;
+    cudaDeviceProp p{};
+    bool ok = false;
+    if (cudaGetDeviceProperties(&p, dev) == cudaSuccess) {
+        ok = p.integrated == 0 && p.warpSize == 32 &&
+             std::strncmp(p.gcnArchName, "gfx1030", 7) == 0 &&
+             (p.gcnArchName[7] == '\0' || p.gcnArchName[7] == ':');
+    } else {
+        (void) cudaGetLastError();
+    }
+    state[dev].store(ok ? 1 : -1, std::memory_order_release);
+    return ok;
+}
+
+inline bool gfx1030_ttft_fork_active() noexcept {
+    if (!gfx1030_ttft_fork_enabled()) return false;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    return gfx1030_ttft_fork_for(dev);
+}
+
+inline bool gfx1030_avx512_cpu_active() noexcept {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_FORK_AVX512");
+        return v != nullptr && v[0] == '1' && v[1] == '\0';
+    }();
+    return on && gfx1030_ttft_fork_enabled();
+}
 
 inline void rdna23_warn_non_amd(int) noexcept {}
 
@@ -294,6 +355,11 @@ inline bool rdna23_active_for(int) noexcept { return false; }
 inline bool rdna23_active() noexcept { return false; }
 inline bool rdna23_rx7900xt() noexcept { return false; }
 inline bool rdna23_rx6700xt() noexcept { return false; }
+inline bool rdna23_rx6800xt() noexcept { return false; }
+inline bool gfx1030_ttft_fork_enabled() noexcept { return false; }
+inline bool gfx1030_ttft_fork_for(int) noexcept { return false; }
+inline bool gfx1030_ttft_fork_active() noexcept { return false; }
+inline bool gfx1030_avx512_cpu_active() noexcept { return false; }
 
 inline void rdna23_warn_non_amd(int dev) noexcept { (void) rdna23_device_card(dev); }
 

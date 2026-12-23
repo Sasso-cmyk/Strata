@@ -609,7 +609,7 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
     }
     if (act_dump().on) act_dump_record(f.layer, 0, x, f.n_embd);
 #if defined(STRATA_OWN_CPU_QUANT)
-    if (f.gu_act == (int) kTQ8_K && strata::core::rdna23_cpu_active()) {
+    if (f.gu_act == (int) kTQ8_K && (strata::core::rdna23_cpu_active() || strata::core::gfx1030_avx512_cpu_active())) {
         if (const auto* k = q8k_avx512_kernel()) { k->fn(x, dst, f.n_embd); return; }
     }
 #endif
@@ -634,7 +634,7 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
     }
     if (act_dump().on) act_dump_record(f.layer, 1, h, f.n_ff);
 #if defined(STRATA_OWN_CPU_QUANT)
-    if (f.d_act == (int) kTQ8_K && strata::core::rdna23_cpu_active()) {
+    if (f.d_act == (int) kTQ8_K && (strata::core::rdna23_cpu_active() || strata::core::gfx1030_avx512_cpu_active())) {
         if (const auto* k = q8k_avx512_kernel()) { k->fn(h, dst, f.n_ff); return; }
     }
 #endif
@@ -773,7 +773,7 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
     static const bool kq = [] { const char* v = std::getenv("STRATA_KQ256"); return cpu_avx2_ok() && v != nullptr && std::atoi(v) != 0; }();
     // BW-4 (0.2.17): on an AVX-512 VNNI CPU the same rows in 512-bit lanes (kq_avx512.cpp): the integer part of a Q4_K block on vpdpbusd / vpdpwssd, the weights decoded once per row
     // for every token of the group.  Bit-exact against the per-token dot (kq512_ok checks that on first use, per build); STRATA_NO_KQ512=1 never takes them, STRATA_KQ512_MIN=N: from N tokens on (default 8 = the prompt share's jobs; 1 under STRATA_RDNA23=1 on Zen 5 full-width AVX-512 VNNI).
-    const bool rdna23_cpu = strata::core::rdna23_cpu_active();
+    const bool rdna23_cpu = strata::core::rdna23_cpu_active() || strata::core::gfx1030_avx512_cpu_active();
     static const bool kq512 = cpu_avx512_ok() && std::getenv("STRATA_NO_KQ512") == nullptr;
     static const char* kq512_min_env = std::getenv("STRATA_KQ512_MIN");
     const int kq512_min = kq512_min_env ? std::atoi(kq512_min_env) : (rdna23_cpu ? 1 : 8);
@@ -947,7 +947,7 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
         return;
     }
     // BW-4: Q5_1 / Q8_0 (and under STRATA_RDNA23=1: Q4_K / Q5_K / Q6_K) down rows in AVX-512 VNNI lanes (kq_avx512.cpp), bit-exact (kq512_ok)
-    const bool rdna23_cpu = strata::core::rdna23_cpu_active();
+    const bool rdna23_cpu = strata::core::rdna23_cpu_active() || strata::core::gfx1030_avx512_cpu_active();
     static const bool kq512 = cpu_avx512_ok() && std::getenv("STRATA_NO_KQ512") == nullptr;
     static const char* kq512_min_env = std::getenv("STRATA_KQ512_MIN");
     const int kq512_min = kq512_min_env ? std::atoi(kq512_min_env) : (rdna23_cpu ? 1 : 8);

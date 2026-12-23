@@ -5040,6 +5040,19 @@ int main(int argc, char** argv) {
                 strata::core::apply_gdn_chunked_default(true, all_gfx12);
 #endif
             }
+#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
+            // Fork v7: suppress v0.2.37+ gfx103_extra.hpp defaults (Q6_PACKED eats -186 slots / +7% slower on RX 6800 XT)
+            // before apply_arch_defaults runs; explicit user STRATA_GFX103_DEFAULTS still wins.
+            if (strata::core::gfx1030_ttft_fork_enabled() && ad.integrated == 0 && ad.warpSize == 32 &&
+                std::strncmp(ad.gcnArchName, "gfx1030", 7) == 0 && (ad.gcnArchName[7] == '\0' || ad.gcnArchName[7] == ':') &&
+                std::getenv("STRATA_GFX103_DEFAULTS") == nullptr) {
+#if defined(_WIN32)
+                _putenv_s("STRATA_GFX103_DEFAULTS", "0");
+#else
+                setenv("STRATA_GFX103_DEFAULTS", "0", 0);
+#endif
+            }
+#endif
             strata::core::apply_arch_defaults(ad.gcnArchName, all_igpu, o.batch, kMmqBuilt);
 #if defined(_WIN32)
             const bool win_host = true;
@@ -5718,7 +5731,66 @@ int main(int argc, char** argv) {
     // A setting already in the environment is left as it is.
     const char* rdna2_perf = ::strata::program::RuntimeConfig::value("STRATA_RDNA2_PERF");
     const bool rdna2_full = rdna2_perf != nullptr && rdna2_perf[0] != '\0' && std::atoi(rdna2_perf) != 0;
-    const bool rdna2_default = (rdna2_perf == nullptr || rdna2_perf[0] == '\0') && !strata::qwen_defaults_026();
+    const bool rdna2_default = (rdna2_perf == nullptr || rdna2_perf[0] == '\0') && !strata::qwen_defaults_026() &&
+                               !strata::core::gfx1030_ttft_fork_for(primary_device);
+    if (strata::core::gfx1030_ttft_fork_for(primary_device)) {
+        auto set_fork_default = [](const char* name, const char* val) {
+            if (std::getenv(name) != nullptr) return;
+#if defined(_WIN32)
+            _putenv_s(name, val);
+#else
+            setenv(name, val, 0);
+#endif
+        };
+        // Fork v7 (v0.2.41 base, LOO-audited Fork v6.1 stack + #11268 Windows HIP async graph submit fix):
+        //   Prefill: W8A8 (#7519, MIN_N=257, ROT_BLOCK=512, UPMIX=0) + RDNA2 QSA attn (pa8/on-10118, =2 hi-prec default / =1 fast)
+        //            + direct-FP16 & R16 HC (#10133) + GDN/combine-write/inject fusions + i8_defer + short-turn CPU share/AVX512
+        //            + LAYER_MAJOR=0 (avoids +982ms 16K regression on RX 6800 XT).
+        //   Decode : GFX103_DEFAULTS=0 + Windows single-stream safe guards (SH_STREAM=0, SIDE_MIXER=0, ADAPT_OVERLAP=0)
+        //            + ROUTE_WIN + B6_MMVQ_ROWS + #10357-verified winners (GR_RDNA=1 [FP32 1.07e-6], QFUSE=1, QSA_ROWS=1).
+        // Any setting already in the environment (e.g., STRATA_QSA_PROMPT_RDNA2=1) is left untouched.
+        set_fork_default("STRATA_PREFILL_LAYER_MAJOR", "0");
+        set_fork_default("STRATA_QSA_PROMPT_RDNA2", "2");
+        set_fork_default("STRATA_DENSE_I8", "1");
+        set_fork_default("STRATA_DENSE_I8_ROT", "1");
+        set_fork_default("STRATA_DENSE_I8_ROT_BLOCK", "512");
+        set_fork_default("STRATA_DENSE_I8_QV2", "1");
+        set_fork_default("STRATA_DENSE_I8_ROT64", "1");
+        set_fork_default("STRATA_DENSE_I8_F32O", "1");
+        set_fork_default("STRATA_DENSE_I8_MIN_N", "257");
+        set_fork_default("STRATA_DENSE_I8_UPMIX", "0");
+        set_fork_default("STRATA_PF_F16_DIRECT", "1");
+        set_fork_default("STRATA_PF_R16", "1");
+        set_fork_default("STRATA_GDN_HEAD", "1");
+        set_fork_default("STRATA_GDN_PP", "2");
+        set_fork_default("STRATA_GDN_NOY", "1");
+        set_fork_default("STRATA_PF_FUSE_INJECT", "1");
+        set_fork_default("STRATA_PF_FUSE_COMBINE_WRITE", "1");
+        set_fork_default("STRATA_I8_DEFER", "1");
+        set_fork_default("STRATA_PREFILL_CPU_SHARE", "1");
+        set_fork_default("STRATA_PREFILL_CPU_SHARE_MAX", "3072");
+        set_fork_default("STRATA_PREFILL_CPU_SHARE_NT", "32");
+        set_fork_default("STRATA_PF_SHARE_OWN", "1");
+        set_fork_default("STRATA_FORK_AVX512", "1");
+        set_fork_default("STRATA_SH_STREAM", "0");
+        set_fork_default("STRATA_SIDE_MIXER", "0");
+#if defined(_WIN32)
+        set_fork_default("STRATA_ADAPT_OVERLAP", "0");
+        // #11268 fixes the Windows HIP async graph submit stall (#9144), giving -0.36..-0.48 ms/r bit-exact decode speedup.
+        set_fork_default("STRATA_VERIFY_ASYNC_LAUNCH", "1");
+#endif
+        set_fork_default("STRATA_ROUTE_WIN", "1");
+        set_fork_default("STRATA_B6_MMVQ_ROWS", "1");
+        set_fork_default("STRATA_GR_RDNA", "1");
+        set_fork_default("STRATA_QFUSE", "1");
+        set_fork_default("STRATA_QSA_ROWS", "1");
+        const char* qsa_m = std::getenv("STRATA_QSA_PROMPT_RDNA2");
+        std::fprintf(stderr,
+            "strata: gfx1030 TTFT fork v7 defaults ON (v0.2.41 + W8A8[#7519,MIN_N=257,rot512] + QSA_RDNA2=%s[2=hi-prec/1=fast] + "
+            "f16_direct+r16[#10133] + fuse_comb_wr_inj + gdn_head/noy/pp2 + i8_defer + cpu_share<=3072/avx512 + "
+            "lm=0 + dec[gr_rdna+qfuse+qsa_rows+route_win+b6_rows+async_launch(#11268),sh=0,side=0,gfx103_def=0]; STRATA_TTFT_FORK=0 disables)\n",
+            qsa_m ? qsa_m : "2");
+    }
     if (rdna2_full || rdna2_default) {
         cudaDeviceProp p{};
         if (cudaGetDeviceProperties(&p, primary_device) == cudaSuccess &&
