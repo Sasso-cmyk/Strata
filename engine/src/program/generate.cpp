@@ -5742,16 +5742,18 @@ int main(int argc, char** argv) {
             setenv(name, val, 0);
 #endif
         };
-        // Fork v7.1 (v0.2.41 base, LOO-audited Fork v6.1 stack + #11268 async submit + v0.2.41 Tier 1/2 winners):
+        // Fork v7.2 (v0.2.41 base, LOO-audited Fork v6.1 stack + #11268 async submit + v0.2.41 Tier 1/2 winners + #11153 QSA scorer):
         //   Prefill: W8A8 (#7519, MIN_N=257, ROT_BLOCK=512, UPMIX=0) + RDNA2 QSA attn (pa8/on-10118, =2 hi-prec default / =1 fast)
-        //            + direct-FP16 & R16 HC (#10133) + GDN/combine-write/inject fusions + i8_defer + short-turn CPU share/AVX512
+        //            + direct-FP16 & R16 HC (#10133) + tiled packed-FP16 QSA block scorer (#11153, STRATA_SCORES_THREAD_F16=1)
+        //            + GDN/combine-write/inject fusions + i8_defer + short-turn CPU share/AVX512
         //            + LAYER_MAJOR=0 (avoids +982ms 16K regression on RX 6800 XT).
         //   Decode : GFX103_DEFAULTS=0 + Windows single-stream safe guards (SH_STREAM=0, SIDE_MIXER=0, ADAPT_OVERLAP=0)
         //            + ROUTE_WIN + B6_MMVQ_ROWS + GR_RDNA=1 + QFUSE=1 + QSA_ROWS=1 + ASYNC_LAUNCH=1 (#11268)
         //            + ZERO_COPY_COMBINE=1 + MTP_SLIM=1 (4/4 bit-exact, -1.16% ms/r, +2 slots) + CONV_CACHE_GDSF=1.
-        // Any setting already in the environment (e.g., STRATA_QSA_PROMPT_RDNA2=1) is left untouched.
+        // Any setting already in the environment (e.g., STRATA_QSA_PROMPT_RDNA2=1 or STRATA_SCORES_THREAD_F16=0) is left untouched.
         set_fork_default("STRATA_PREFILL_LAYER_MAJOR", "0");
         set_fork_default("STRATA_QSA_PROMPT_RDNA2", "2");
+        set_fork_default("STRATA_SCORES_THREAD_F16", "1");
         set_fork_default("STRATA_DENSE_I8", "1");
         set_fork_default("STRATA_DENSE_I8_ROT", "1");
         set_fork_default("STRATA_DENSE_I8_ROT_BLOCK", "512");
@@ -5789,11 +5791,12 @@ int main(int argc, char** argv) {
         set_fork_default("STRATA_MTP_SLIM", "1");
         set_fork_default("STRATA_CONV_CACHE_GDSF", "1");
         const char* qsa_m = std::getenv("STRATA_QSA_PROMPT_RDNA2");
+        const char* th_f16 = std::getenv("STRATA_SCORES_THREAD_F16");
         std::fprintf(stderr,
-            "strata: gfx1030 TTFT fork v7.1 defaults ON (v0.2.41 + W8A8[#7519,MIN_N=257,rot512] + QSA_RDNA2=%s[2=hi-prec/1=fast] + "
-            "f16_direct+r16[#10133] + fuse_comb_wr_inj + gdn_head/noy/pp2 + i8_defer + cpu_share<=3072/avx512 + "
+            "strata: gfx1030 TTFT fork v7.2 defaults ON (v0.2.41 + W8A8[#7519,MIN_N=257,rot512] + QSA_RDNA2=%s[2=hi-prec/1=fast] + "
+            "f16_direct+r16[#10133] + scores_th_f16=%s[#11153] + fuse_comb_wr_inj + gdn_head/noy/pp2 + i8_defer + cpu_share<=3072/avx512 + "
             "lm=0 + dec[gr_rdna+qfuse+qsa_rows+route_win+b6_rows+async_launch(#11268)+zc_comb+mtp_slim,sh=0,side=0,gfx103_def=0] + gdsf; STRATA_TTFT_FORK=0 disables)\n",
-            qsa_m ? qsa_m : "2");
+            qsa_m ? qsa_m : "2", th_f16 ? th_f16 : "1");
     }
     if (rdna2_full || rdna2_default) {
         cudaDeviceProp p{};
