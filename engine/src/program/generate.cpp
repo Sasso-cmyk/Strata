@@ -5742,7 +5742,7 @@ int main(int argc, char** argv) {
             setenv(name, val, 0);
 #endif
         };
-        // Fork v7.2 (v0.2.41 base, LOO-audited Fork v6.1 stack + #11268 async submit + v0.2.41 Tier 1/2 winners + #11153 QSA scorer):
+        // Fork v7.3 (v0.2.42 base [incl. #11268/#10986/#11210], Fork v7.2 stack + #11153 QSA scorer + #10818 Wave32 router_fused NT=1..8):
         //   Prefill: W8A8 (#7519, MIN_N=257, ROT_BLOCK=512, UPMIX=0) + RDNA2 QSA attn (pa8/on-10118, =2 hi-prec default / =1 fast)
         //            + direct-FP16 & R16 HC (#10133) + tiled packed-FP16 QSA block scorer (#11153, STRATA_SCORES_THREAD_F16=1)
         //            + GDN/combine-write/inject fusions + i8_defer + short-turn CPU share/AVX512
@@ -5790,13 +5790,15 @@ int main(int argc, char** argv) {
         set_fork_default("STRATA_ZERO_COPY_COMBINE", "1");
         set_fork_default("STRATA_MTP_SLIM", "1");
         set_fork_default("STRATA_CONV_CACHE_GDSF", "1");
+        set_fork_default("STRATA_ROUTER_FUSED", "1");
         const char* qsa_m = std::getenv("STRATA_QSA_PROMPT_RDNA2");
         const char* th_f16 = std::getenv("STRATA_SCORES_THREAD_F16");
+        const char* rf = std::getenv("STRATA_ROUTER_FUSED");
         std::fprintf(stderr,
-            "strata: gfx1030 TTFT fork v7.2 defaults ON (v0.2.41 + W8A8[#7519,MIN_N=257,rot512] + QSA_RDNA2=%s[2=hi-prec/1=fast] + "
+            "strata: gfx1030 TTFT fork v7.3 defaults ON (v0.2.42 + W8A8[#7519,MIN_N=257,rot512] + QSA_RDNA2=%s[2=hi-prec/1=fast] + "
             "f16_direct+r16[#10133] + scores_th_f16=%s[#11153] + fuse_comb_wr_inj + gdn_head/noy/pp2 + i8_defer + cpu_share<=3072/avx512 + "
-            "lm=0 + dec[gr_rdna+qfuse+qsa_rows+route_win+b6_rows+async_launch(#11268)+zc_comb+mtp_slim,sh=0,side=0,gfx103_def=0] + gdsf; STRATA_TTFT_FORK=0 disables)\n",
-            qsa_m ? qsa_m : "2", th_f16 ? th_f16 : "1");
+            "lm=0 + dec[gr_rdna+qfuse+qsa_rows+route_win+b6_rows+router_fused=%s(#10818)+async_launch(#11268)+zc_comb+mtp_slim,sh=0,side=0,gfx103_def=0] + gdsf; STRATA_TTFT_FORK=0 disables)\n",
+            qsa_m ? qsa_m : "2", th_f16 ? th_f16 : "1", rf ? rf : "1");
     }
     if (rdna2_full || rdna2_default) {
         cudaDeviceProp p{};
