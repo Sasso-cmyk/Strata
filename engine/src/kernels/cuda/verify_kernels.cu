@@ -5252,10 +5252,10 @@ void route_and_plan_256x8(const float* logits, int32_t* ids, float* weights, int
 #endif
 #if defined(STRATA_Q4_OPT) && (!defined(__HIPCC__) || !defined(STRATA_HIP_GFX906))
 static bool router_gemv_and_plan_256x8_arch_ok() {
-    if (!strata::core::q4_opt_enabled()) return false;
 #if defined(__HIPCC__)
     return true;
 #else
+    if (!strata::core::q4_opt_enabled()) return false;
     static std::atomic<int> per_dev[64]{};
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) {
@@ -5285,7 +5285,15 @@ static bool router_gemv_and_plan_256x8_arch_ok() {
 bool router_gemv_and_plan_256x8_enabled() {
     const char* v = std::getenv("STRATA_ROUTER_FUSED");
     if (v == nullptr || v[0] == '\0' || std::atoi(v) == 0) return false;
-    return router_gemv_and_plan_256x8_arch_ok();
+    if (router_gemv_and_plan_256x8_arch_ok()) {
+        static const bool logged = [] {
+            std::fprintf(stderr, "strata verify: STRATA_ROUTER_FUSED=1 active (65-CTA fused router GEMV+top8, NT=1..8)\n");
+            return true;
+        }();
+        (void) logged;
+        return true;
+    }
+    return false;
 }
 
 bool router_gemv_and_plan_256x8(const float* x, int64_t ldx, const uint16_t* w, float* logits, int64_t ldy,

@@ -4729,7 +4729,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const bool route_native_multi = dec_batch && w_router != nullptr &&
                                         w_router->kind == WeightKind::Bf16InF32 && w_router->data != nullptr &&
                                         native_router_enabled() &&
-                                        ((n > 1 && NE == 512 && K == 10) || (n >= 1 && strata::core::q4_router_fast(NE, K)));
+                                        ((n > 1 && NE == 512 && K == 10) ||
+                                         (n >= 1 && (strata::core::q4_router_fast(NE, K) ||
+                                                     (NE == 256 && K == 8 && router_gemv_and_plan_256x8_enabled()))));
 #endif
         if (rsh_coop_done) {
             // Router + ScalarGate + VRAM-sorted RoutePlan + SharedGU + SwiGLU+Q8 + SharedDown already done in 1 coop launch!
