@@ -75,4 +75,9 @@ bool qsa_prompt_attn_rdna2(const float* q, uint16_t* q16, int16_t* q_lo, const Q
 /// STRATA_QSA_PROMPT_RDNA2=2 is set (HIP builds): the prompt path allocates `q_lo` for qsa_prompt_attn_rdna2. No device query.
 bool qsa_prompt_attn_rdna2_x2_requested();
 
+// #11674 pa_w32 RDNA2 prompt attention (modes 3..10, impl in qsa_decode_attn.cu, HIP-only)
+bool qsa_prompt_attn_rdna2(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                           int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream,
+                           void* q16_scratch, size_t q16_bytes);
+
 }  // namespace strata::kernels

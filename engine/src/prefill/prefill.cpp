@@ -1229,6 +1229,18 @@ inline bool dense_i8_upmix_req() {
     static const bool v = [] { const char* e = std::getenv("STRATA_DENSE_I8_UPMIX"); return e != nullptr && e[0] == '1'; }();
     return v;
 }
+static bool pa8_requested() {
+    static const int v = [] { const char* e = std::getenv("STRATA_PROMPT_ATTN_RDNA2"); return e ? std::atoi(e) : 0; }();
+    return v >= 3 && v <= 10;
+}
+inline int pa_q16_needed() {
+#if defined(STRATA_USE_HIP)
+    static const int v = [] { const char* e = std::getenv("STRATA_PROMPT_ATTN_RDNA2"); const int m = e ? std::atoi(e) : 0; return m >= 2 && m <= 10 ? (m >= 8 ? 2 : 1) : 0; }();
+    return v;
+#else
+    return 0;
+#endif
+}
 inline bool hc_upmix() {
     static const int env = [] { const char* e = std::getenv("STRATA_HC_UPMIX"); return e && e[0] ? (e[0] == '1' ? 1 : 0) : -1; }();
     if (env >= 0) return env == 1;
@@ -1898,6 +1910,7 @@ struct Prefill::Impl {
     // QSA
     float *Kc = nullptr, *Vc = nullptr, *Qf = nullptr, *q = nullptr, *idx_raw = nullptr, *q_idx = nullptr, *attn = nullptr;
     uint16_t* attn_h = nullptr;
+    uint16_t* q16 = nullptr;
     int16_t* q_lo = nullptr;   // STRATA_QSA_PROMPT_RDNA2=2 only: q's int16 low part (the high part is staged in attn_h)
     int32_t* steps_dev = nullptr;
     std::vector<int32_t> steps_host;
@@ -2337,6 +2350,7 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * strata::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
+    if (pa_q16_needed()) a.take<uint16_t>(T * kQW * pa_q16_needed(), ok);
     return a.used;
 }
 // Step 2b: which layers' experts go through MMQ (both weight types covered; the Strata Q2_0 pack always - its blob
@@ -3498,6 +3512,7 @@ bool Prefill::carve(size_t T, void* alloc) {
             m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
             m.attn_scratch = b.take<float>((size_t) m.attn_batch * strata::kernels::qsa_decode_attn_scratch_floats(m.cap, s), ok);
         }
+        m.q16 = pa_q16_needed() ? b.take<uint16_t>(T * kQW * pa_q16_needed(), ok) : nullptr;
         m.q_lo = strata::kernels::qsa_prompt_attn_rdna2_x2_requested() ? b.take<int16_t>(T * kQW, ok) : nullptr;
         Alloc c;
         c.base = base; c.cap = region; c.owned = &m.owned;
@@ -7443,10 +7458,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // STRATA_PATTN_SM60=1 (qsa_pattn.hpp, sm_6x, int8 K/V): the decode kernels' output bit for bit from a
                     // score kernel and a value kernel that merges as it folds (no partials, no merge kernel), ~100
                     // queries a batch in the same scratch; any refusal or launch failure runs the loop below
+                    // #11674 pa_w32 modes 3..10 (STRATA_PROMPT_ATTN_RDNA2=10 default in Fork v7.4)
+                    bool pa8_ran = false;
+#if defined(STRATA_USE_HIP)
+                    if (!gated && !pruned_rows && !old_attn && pa8_requested() && !st.kv_rot && !st.kv_hybrid)
+                        pa8_ran = strata::kernels::qsa_prompt_attn_rdna2(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s, m.attn, T, m.cs, m.q16, m.q16 ? (size_t) T * kQW * pa_q16_needed() * sizeof(uint16_t) : (size_t) 0);
+#endif
                     // RDNA2 (gfx103x, int8 KV; STRATA_QSA_PROMPT_RDNA2=0 off, =1 packed-FP16, =2 two-part int16 hi/lo):
-                    const bool rdna2_attn = !gated && !pruned_rows && !old_attn &&
+                    const bool rdna2_attn = pa8_ran || (!gated && !pruned_rows && !old_attn &&
                                             strata::kernels::qsa_prompt_attn_rdna2(m.q, m.attn_h, m.q_lo, pools, m.sel_ids, m.steps_dev,
-                                                                                   m.cap, s, m.attn, T, m.cs);
+                                                                                   m.cap, s, m.attn, T, m.cs));
                     if (!gated && !pruned_rows && !rdna2_attn &&
                         (old_attn || !strata::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
                                                                              m.attn, T, m.cs)))
@@ -13428,9 +13449,14 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         const bool gated = !old_attn && !st.kv_rot && !st.kv_hybrid && qsa_fuse_gate() &&
                                            strata::kernels::qsa_prompt_attn_batch_gated(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
                                                                                         m.Qf, m.attn_h, ZV, T, cs, &qsa_o_bf16);
-                        const bool rdna2_attn = !gated && !old_attn &&
+                        bool pa8_ran = false;
+#if defined(STRATA_USE_HIP)
+                        if (!gated && !old_attn && pa8_requested() && !st.kv_rot && !st.kv_hybrid)
+                            pa8_ran = strata::kernels::qsa_prompt_attn_rdna2(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s, m.attn, T, cs, m.q16, m.q16 ? (size_t) T * kQW * pa_q16_needed() * sizeof(uint16_t) : (size_t) 0);
+#endif
+                        const bool rdna2_attn = pa8_ran || (!gated && !old_attn &&
                                                 strata::kernels::qsa_prompt_attn_rdna2(m.q, m.attn_h, m.q_lo, pools, m.sel_ids, m.steps_dev,
-                                                                                       m.cap, s, m.attn, T, cs);
+                                                                                       m.cap, s, m.attn, T, cs));
                         if (!gated && !rdna2_attn &&
                             (old_attn || !strata::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
                                                                                  m.attn, T, cs)))
