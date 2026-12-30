@@ -20,7 +20,7 @@ Most performance kernels in this fork come from upstream **Strata** and open/clo
 | --- | --- | --- | --- |
 | Base engine & HIP backend | [Niko1221/Strata](https://github.com/Niko1221/Strata) `v0.2.42` | `@Niko1221` & contributors | Includes `#11268` (`@Szilagyi-Sandor-Matyas`) Windows HIP async verify graph submit |
 | W8A8 `v_dot4` dense prompt GEMM (`STRATA_DENSE_I8`) | `#7519`, `#11673`, `#11674` | `@Vop3p`, `@unixyo` (MIT), `@WhatIsMyOldUserName` | Default ON on `gfx1030` (`MIN_N=257`, `ROT_BLOCK=128`, `QV3=1`, `UPMIX=0`) |
-| RDNA2 QSA prompt attention (`pa_w32` mode 10) | `#11674` | `@WhatIsMyOldUserName` | Default `STRATA_PROMPT_ATTN_RDNA2=10` (`q_lo` int8 `v_dot4`, ~2^-23 precision); `#10787` (`STRATA_HC_Q8`) intentionally omitted to preserve full BF16 Hyper-Connections |
+| RDNA2 QSA prompt attention (`pa_w32` mode 10) | `#10118`, `#11674` | `@WhatIsMyOldUserName`, `@Vop3p` | Default `STRATA_PROMPT_ATTN_RDNA2=10` (`q_lo` int8 `v_dot4`, ~2^-23 precision); `#10787` (`STRATA_HC_Q8`) intentionally omitted to preserve full BF16 Hyper-Connections |
 | Packed-FP16 tiled QSA prompt block scorer | `#11153` | `@Alon-W` | Default `STRATA_SCORES_THREAD_F16=1` |
 | Wave32 fused router (`STRATA_ROUTER_FUSED=1`) | `#10818` | `@Alon-W` | Default ON on `gfx1030` (unblocked on HIP without requiring `STRATA_RDNA23=1`) |
 | Direct-FP16 prompt path, R16 HC, GDN/combine fusions & `gfx1030` defaults | `#10133` + fork-local tuning | Fork-local (`@Sasso-cmyk` w/ AI) | `STRATA_PF_F16_DIRECT=1`, `STRATA_PF_R16=1`, `STRATA_PREFILL_LAYER_MAJOR=0`, `STRATA_GFX103_DEFAULTS=0`, `STRATA_ZERO_COPY_COMBINE=1`, `STRATA_MTP_SLIM=1`, `STRATA_CONV_CACHE_GDSF=1`, `STRATA_VERIFY_ASYNC_LAUNCH=1` |
@@ -30,7 +30,7 @@ Most performance kernels in this fork come from upstream **Strata** and open/clo
 - Set **`STRATA_TTFT_FORK=0`** to disable all fork defaults and fall back to upstream `v0.2.42` behavior.
 
 ### Build (Windows 11 / ROCm 10.2 / `gfx1030` `q4_lite`)
-Requires Visual Studio 2022 Build Tools (x64), Ninja, CMake, and Windows ROCm SDK (`rocm[libraries,devel,device-gfx1030]`).
+Requires Visual Studio 2022 Build Tools (x64), Ninja, CMake, and Windows ROCm SDK (`rocm[libraries,devel,device-gfx1030]`). Run from a Developer Command Prompt (or call `vcvars64.bat` first) with `HIP_PLATFORM=amd` and `<ROCM_ROOT>\bin`, `<ROCM_ROOT>\lib\llvm\bin`, CMake, and Ninja on `PATH`.
 
 ```bat
 cmake -G Ninja -S engine -B build-hip-gfx1030-q4lite ^
@@ -72,7 +72,7 @@ cmake --build build-hip-gfx1030-q4lite --target strata tune_rocblas -j 14
 | --- | --- | --- | --- |
 | エンジン本体・HIP バックエンド | [Niko1221/Strata](https://github.com/Niko1221/Strata) `v0.2.42` | `@Niko1221` & contributors | `#11268`（`@Szilagyi-Sandor-Matyas`）Windows HIP 非同期 verify グラフ送信込み |
 | W8A8 `v_dot4` dense prompt GEMM (`STRATA_DENSE_I8`) | `#7519`, `#11673`, `#11674` | `@Vop3p`, `@unixyo` (MIT), `@WhatIsMyOldUserName` | `gfx1030` で既定 ON（`MIN_N=257`, `ROT_BLOCK=128`, `QV3=1`, `UPMIX=0`） |
-| RDNA2 QSA prompt attention (`pa_w32` mode 10) | `#11674` | `@WhatIsMyOldUserName` | 既定 `STRATA_PROMPT_ATTN_RDNA2=10`（`q_lo` int8 `v_dot4`、精度 ~2^-23）。BF16 Hyper-Connections を維持するため `#10787`（`STRATA_HC_Q8`）は不採用 |
+| RDNA2 QSA prompt attention (`pa_w32` mode 10) | `#10118`, `#11674` | `@WhatIsMyOldUserName`, `@Vop3p` | 既定 `STRATA_PROMPT_ATTN_RDNA2=10`（`q_lo` int8 `v_dot4`、精度 ~2^-23）。BF16 Hyper-Connections を維持するため `#10787`（`STRATA_HC_Q8`）は不採用 |
 | Packed-FP16 タイル化 QSA プロンプトブロックスコアラー | `#11153` | `@Alon-W` | 既定 `STRATA_SCORES_THREAD_F16=1` |
 | Wave32 融合ルーター (`STRATA_ROUTER_FUSED=1`) | `#10818` | `@Alon-W` | `gfx1030` で既定 ON（`STRATA_RDNA23=1` なしで HIP 有効化） |
 | FP16 直接経路・R16 HC・各種融合・`gfx1030` 既定設定 | `#10133` + Fork 独自調整 | Fork 独自（`@Sasso-cmyk` w/ AI） | `STRATA_PF_F16_DIRECT=1`, `STRATA_PF_R16=1`, `STRATA_PREFILL_LAYER_MAJOR=0`, `STRATA_GFX103_DEFAULTS=0`, `STRATA_ZERO_COPY_COMBINE=1`, `STRATA_MTP_SLIM=1`, `STRATA_CONV_CACHE_GDSF=1`, `STRATA_VERIFY_ASYNC_LAUNCH=1` |
@@ -82,7 +82,7 @@ cmake --build build-hip-gfx1030-q4lite --target strata tune_rocblas -j 14
 - 環境変数 **`STRATA_TTFT_FORK=0`** を指定すると Fork 既定設定をすべて無効化し、本家 `v0.2.42` 相当の挙動に戻せます。
 
 ### ビルド方法（Windows 11 / ROCm 10.2 / `gfx1030` `q4_lite`）
-上記の英語版 Build セクションの CMake コマンドを参照してください（Visual Studio 2022 Build Tools x64 + Ninja + CMake + Windows ROCm SDK が必要です）。
+上記の英語版 Build セクションの CMake コマンドを参照してください（Visual Studio 2022 Build Tools x64 の `vcvars64.bat` 実行後、`HIP_PLATFORM=amd` および `<ROCM_ROOT>\bin`・`<ROCM_ROOT>\lib\llvm\bin`・CMake・Ninja を `PATH` に通して実行します）。
 
 ### ライセンス
 - Strata 本家は **MIT License** です（[`LICENSE`](LICENSE)）。
